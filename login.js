@@ -18,13 +18,13 @@ const COOKIES_PATH = path.join(__dirname, 'spotify-cookies.json');
  *          Retorna el objeto browser y la página principal.
  *          El caller debe cerrar el navegador cuando termine.
  */
-async function spotifyLogin() {
+async function spotifyLogin(cookiesPath = COOKIES_PATH) {
   // Aplicar el plugin stealth para evitar detección
   puppeteer.use(StealthPlugin());
 
   // --- Verificar existencia del archivo de cookies ---
-  if (!fs.existsSync(COOKIES_PATH)) {
-    console.error('❌ Error: Archivo de cookies no encontrado en:', COOKIES_PATH);
+  if (!fs.existsSync(cookiesPath)) {
+    console.error('❌ Error: Archivo de cookies no encontrado en:', cookiesPath);
     console.log('👉 Exporta tus cookies de Spotify con una extensión como "EditThisCookie"');
     console.log('   y guárdalas en el mismo directorio con el nombre "spotify-cookies.json"');
     process.exit(1);
@@ -52,7 +52,7 @@ async function spotifyLogin() {
     page.setDefaultNavigationTimeout(10000);
 
     // --- Cargar las cookies ---
-    const cookies = JSON.parse(fs.readFileSync(COOKIES_PATH, 'utf8'));
+    const cookies = JSON.parse(fs.readFileSync(cookiesPath, 'utf8'));
     await page.setCookie(...cookies);
     console.log('✅ Cookies cargadas correctamente');
 

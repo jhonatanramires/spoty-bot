@@ -5,7 +5,6 @@ require('dotenv').config();
 const fs = require('fs');
 const path = require('path');
 const { spotifyLogin, closeBrowser } = require('./login'); // <-- Importamos la función de login
-const { extraerMiembrosFamily } = require('./extract');           // Tu función de extracción
 
 // Ruta de cookies (se la pasaremos a spotifyLogin, aunque ya tiene su propia ruta por defecto)
 // Si quieres usar una ruta personalizada, descomenta y modifica:
@@ -46,7 +45,8 @@ async function checkMembers(cookiesPath) {
 
     // 2. Numero De Miembros
     await frame.waitForSelector(s_memberCount);
-    const memberCount = await frame.$eval(s_memberCount, el => el.textContent.trim());
+    var memberCount = await frame.$eval(s_memberCount, el => el.textContent.trim());
+    memberCount = memberCount[0]
     console.log('📊 Miembros:', memberCount);
 
     // 3. Lista de miembros (nombre y rol)
@@ -56,7 +56,11 @@ async function checkMembers(cookiesPath) {
       (cards, nameSelector) =>
         cards.map(card => {
           const nameElement = card.querySelector(nameSelector);
-          return nameElement ? nameElement.textContent.trim() : 'Desconocido';
+          var name = (nameElement ? nameElement.textContent.trim() : 'Desconocido')
+          if (!name.endsWith("cuenta disponible")){
+            return name;
+          }
+          return false
         }),
       s_memberName
     );
@@ -70,6 +74,8 @@ async function checkMembers(cookiesPath) {
     console.log('🔗 Enlace de invitación:', inviteLink);
 
     return {
+      browser,
+      page,
       "address": address,
       "memberCount": memberCount,
       "members": names,
