@@ -1,33 +1,31 @@
 // ============================================================
-// checkMembers.js (o el archivo que estés usando)
+// checkMembers.js
 // ============================================================
-require('dotenv').config();
-const fs = require('fs');
-const path = require('path');
-const { spotifyLogin, closeBrowser } = require('./login'); // <-- Importamos la función de login
+import 'dotenv/config';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { spotifyLogin, closeBrowser } from './login.js';
 
-// Ruta de cookies (se la pasaremos a spotifyLogin, aunque ya tiene su propia ruta por defecto)
-// Si quieres usar una ruta personalizada, descomenta y modifica:
-// const COOKIES_PATH = path.join(__dirname, 'mis-cookies.json');
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 /**
  * Función principal que:
  * 1. Inicia sesión con spotifyLogin
- * 2. Extrae los miembros de la familia usando la página autenticada
+ * 2. Extrae los miembros de la familia (ID y Nombre) usando la página autenticada
  * 3. Retorna los datos extraídos
  */
-async function checkMembers(cookiesPath) {
+async function checkMembers(cookiesJson, endBrowser = true, headless = true) {
   let browser, page;
-  const s_section = "#__next > div > main > div:nth-child(3) > div > section"
-  const s_address = "#__next > div > main > div:nth-child(3) > div > section > div.Shared__AddressMembersWrapper-sc-1b697e5c-1.bRDZEM > section > div > div"
-  const s_memberCount = "#__next > div > main > div:nth-child(3) > div > section > div.Shared__AddressMembersWrapper-sc-1b697e5c-1.bRDZEM > div > p.Type__TypeElement-sc-goli3j-0.csGvix.Shared__CardSubtitle-sc-3ea1aed2-4.BMIMH"
-  const s_members = 'li[data-encore-id="typeListItem"]'
-  const s_memberName = '.encore-text-body-medium'
+  const s_section = "#__next > div > main > div:nth-child(3) > div > section";
+  const s_address = "#__next > div > main > div:nth-child(3) > div > section > div.Shared__AddressMembersWrapper-sc-1b697e5c-1.bRDZEM > section > div > div";
+  const s_memberCount = "#__next > div > main > div:nth-child(3) > div > section > div.Shared__AddressMembersWrapper-sc-1b697e5c-1.bRDZEM > div > p.Type__TypeElement-sc-goli3j-0.csGvix.Shared__CardSubtitle-sc-3ea1aed2-4.BMIMH";
+  const s_members = 'li[data-encore-id="typeListItem"]';
+  const s_memberName = '.encore-text-body-medium';
 
   try {
-    // === 1. Iniciar sesión usando la función reutilizable ===
-    // Si no pasas cookiesPath, usará la ruta por defecto definida en spotifyLogin
-    const result = await spotifyLogin(cookiesPath); 
+    const result = await spotifyLogin(cookiesJson, headless); 
     browser = result.browser;
     page = result.page;
 
@@ -36,81 +34,92 @@ async function checkMembers(cookiesPath) {
     const frame = await frameHandle.contentFrame();
 
     await frame.waitForSelector(s_section, { timeout: 5000 });
-    const elemento = await frame.$(s_section);
 
     // 1. Dirección
     await frame.waitForSelector(s_address);
     const address = await frame.$eval(s_address, el => el.textContent.trim());
     console.log('📍 Dirección:', address);
 
-    // 2. Numero De Miembros
+    // 2. Número de Miembros
     await frame.waitForSelector(s_memberCount);
     var memberCount = await frame.$eval(s_memberCount, el => el.textContent.trim());
-    memberCount = memberCount[0]
+    memberCount = memberCount[0];
     console.log('📊 Miembros:', memberCount);
 
-    // 3. Lista de miembros (nombre y rol)
+    // 3. Lista de miembros (Obteniendo Objetos con { id, name })
     await frame.waitForSelector(s_members);
-    const names = await frame.$$eval(
+    const members = await frame.$$eval(
       s_members,
-      (cards, nameSelector) =>
-        cards.map(card => {
-          const nameElement = card.querySelector(nameSelector);
-          var name = (nameElement ? nameElement.textContent.trim() : 'Desconocido')
-          if (!name.endsWith("cuenta disponible")){
-            return name;
-          }
-          return false
-        }),
+      (cards, nameSelector) => {
+        return cards
+          .map(card => {
+            const nameElement = card.querySelector(nameSelector);
+            const name = nameElement ? nameElement.textContent.trim() : 'Desconocido';
+
+            // Descartar ranuras vacías
+            if (name.endsWith("cuenta disponible")) {
+              return null;
+            }
+
+            // Buscar el enlace <a> que contiene el ID único
+            const linkElement = card.querySelector('a[data-testid="link-item"]');
+            let id = null;
+
+            if (linkElement) {
+              const href = linkElement.getAttribute('href') || '';
+              // Extrae el UUID de la ruta (e.g. "/co-es/account/family/member/a64114e2-...")
+              const match = href.match(/\/member\/([a-f0-9-]+)/i);
+              if (match && match[1]) {
+                id = match[1];
+              }
+            }
+
+            return {
+              id: id,   // String UUID o null (en caso de ser Administrador)
+              name: name // Nombre visible en la cuenta
+            };
+          })
+          .filter(Boolean); // Filtra los elementos nulos (ranuras libres)
+      },
       s_memberName
     );
 
-    console.log('👥 Miembros:');
-    names.forEach((name, i) => console.log(`${i + 1}. ${name}`));
+    console.log('👥 Miembros detectados:');
+    members.forEach((m, i) => console.log(`${i + 1}. ${m.name} | ID: ${m.id || 'N/A (Titular)'}`));
 
     // 4. Enlace de invitación
     await frame.waitForSelector('input[data-testid="invite-link"]');
     const inviteLink = await frame.$eval('input[data-testid="invite-link"]', el => el.value);
     console.log('🔗 Enlace de invitación:', inviteLink);
 
+    if (endBrowser){
+      await closeBrowser(browser);
+    }
+
     return {
       browser,
       page,
-      "address": address,
-      "memberCount": memberCount,
-      "members": names,
-      "inviteLink": inviteLink
-    }
+      address,
+      memberCount,
+      members, // Ahora devuelve array de objetos: [{ id: "...", name: "..." }]
+      inviteLink
+    };
 
   } catch (error) {
     console.error('\n❌ Error en checkMembers:', error.message);
-    // Si el error ocurrió antes de que se asignaran browser/page, estarán undefined
     if (browser) {
-      await closeBrowser(browser); // Cerramos el navegador si estaba abierto
+      await closeBrowser(browser);
     }
-    // Relanzamos el error para que el llamador pueda manejarlo
     throw error;
-  } finally {
-    // Si quieres cerrar el navegador automáticamente después de extraer,
-    // puedes hacerlo aquí (pero quizá quieras mantenerlo abierto para otras tareas).
-    // Por ahora, lo dejamos abierto para que puedas inspeccionar o hacer más acciones.
-    // Si prefieres cerrarlo siempre, descomenta la siguiente línea:
-    // if (browser) await closeBrowser(browser);
   }
 }
 
 // === Ejecución directa si se llama al script ===
-// Si este archivo se ejecuta directamente (no como módulo), corre la función.
-if (require.main === module) {
+if (process.argv[1] === __filename) {
   (async () => {
     try {
-      // Puedes pasar una ruta personalizada de cookies si lo deseas
-      // const cookiesPath = path.join(__dirname, 'spotify-cookies.json');
-      const result = await checkMembers(); // Usa la ruta por defecto
-      console.log('✅ Proceso completado. Datos:', result);
-      // El navegador permanece abierto; el usuario puede cerrarlo manualmente o
-      // podemos cerrarlo después de un tiempo, pero lo dejamos abierto para depuración.
-      console.log('🖥️  Navegador abierto. Presiona Ctrl+C para salir.');
+      const result = await checkMembers(); 
+      console.log('✅ Proceso completado. Datos:', JSON.stringify(result.members, null, 2));
     } catch (error) {
       console.error('❌ Falló la ejecución:', error.message);
       process.exit(1);
@@ -118,4 +127,4 @@ if (require.main === module) {
   })();
 }
 
-module.exports = { checkMembers };
+export { checkMembers };

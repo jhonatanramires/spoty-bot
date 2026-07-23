@@ -1,11 +1,15 @@
 // ============================================================
 // spotifyLogin.js
 // ============================================================
-require('dotenv').config();
-const puppeteer = require('puppeteer-extra');
-const StealthPlugin = require('puppeteer-extra-plugin-stealth');
-const fs = require('fs');
-const path = require('path');
+import 'dotenv/config';
+import puppeteer from 'puppeteer-extra';
+import StealthPlugin from 'puppeteer-extra-plugin-stealth';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 // Ruta fija para el archivo de cookies
 const COOKIES_PATH = path.join(__dirname, 'spotify-cookies.json');
@@ -18,23 +22,15 @@ const COOKIES_PATH = path.join(__dirname, 'spotify-cookies.json');
  *          Retorna el objeto browser y la página principal.
  *          El caller debe cerrar el navegador cuando termine.
  */
-async function spotifyLogin(cookiesPath = COOKIES_PATH) {
+async function spotifyLogin(cookiesJson, headless = true) {
   // Aplicar el plugin stealth para evitar detección
   puppeteer.use(StealthPlugin());
-
-  // --- Verificar existencia del archivo de cookies ---
-  if (!fs.existsSync(cookiesPath)) {
-    console.error('❌ Error: Archivo de cookies no encontrado en:', cookiesPath);
-    console.log('👉 Exporta tus cookies de Spotify con una extensión como "EditThisCookie"');
-    console.log('   y guárdalas en el mismo directorio con el nombre "spotify-cookies.json"');
-    process.exit(1);
-  }
 
   let browser;
   try {
     // --- Lanzar el navegador con opciones stealth ---
     browser = await puppeteer.launch({
-      headless: false,               // Visible para depurar
+      headless: headless,               // Visible para depurar
       args: [
         '--no-sandbox',
         '--disable-setuid-sandbox',
@@ -47,13 +43,36 @@ async function spotifyLogin(cookiesPath = COOKIES_PATH) {
     const page = await browser.newPage();
 
     // --- Configurar la página ---
-    // Aumentar timeout por defecto para todas las operaciones
     page.setDefaultTimeout(10000);
     page.setDefaultNavigationTimeout(10000);
 
-    // --- Cargar las cookies ---
-    const cookies = JSON.parse(fs.readFileSync(cookiesPath, 'utf8'));
-    await page.setCookie(...cookies);
+    // --- Cargar y procesar las cookies ---
+    let cookies = cookiesJson;
+
+    // Si no se pasaron cookies o se pasó una ruta string, leer el archivo JSON
+    if (!cookies) {
+      if (!fs.existsSync(COOKIES_PATH)) {
+        throw new Error(`No se encontró el archivo de cookies en: ${COOKIES_PATH}`);
+      }
+      cookies = JSON.parse(fs.readFileSync(COOKIES_PATH, 'utf-8'));
+    } else if (typeof cookies === 'string') {
+      if (fs.existsSync(cookies)) {
+        cookies = JSON.parse(fs.readFileSync(cookies, 'utf-8'));
+      } else {
+        cookies = JSON.parse(cookies);
+      }
+    }
+
+    // Sanitizar cookies para eliminar campos incompatibles con Chrome CDP
+    const cleanCookies = cookies.map(cookie => {
+      const { hostOnly, session, storeId, id, ...rest } = cookie;
+      if (rest.sameSite && !['Strict', 'Lax', 'None'].includes(rest.sameSite)) {
+        delete rest.sameSite;
+      }
+      return rest;
+    });
+
+    await page.setCookie(...cleanCookies);
     console.log('✅ Cookies cargadas correctamente');
 
     // --- Navegar a la página de familia (o cuenta) ---
@@ -71,7 +90,6 @@ async function spotifyLogin(cookiesPath = COOKIES_PATH) {
     }
 
     // --- Esperar a que la página cargue su contenido principal ---
-    // Indicadores de que la sesión es válida y la página está lista
     console.log('⏳ Esperando contenido de la cuenta...');
 
     // 1. Esperar a que exista el elemento <main> (estructura base)
@@ -80,11 +98,9 @@ async function spotifyLogin(cookiesPath = COOKIES_PATH) {
 
     console.log('\n✅ Navegador listo para usar. Retornando browser y página...');
     
-    // Devolver el navegador y la página para que el llamador pueda seguir usándolos
     return { browser, page };
 
   } catch (error) {
-    // Si ocurre un error, cerrar el navegador si se abrió
     if (browser) {
       await browser.close();
     }
@@ -94,7 +110,7 @@ async function spotifyLogin(cookiesPath = COOKIES_PATH) {
     console.log('2. Asegúrate de que las cookies incluyan el dominio ".spotify.com".');
     console.log('3. Verifica que las cookies no hayan expirado (fecha de expiración).');
     console.log('4. Si usas la extensión "EditThisCookie", exporta en formato JSON.');
-    throw error; // Re-lanzar para que el llamador maneje el fallo
+    throw error;
   }
 }
 
@@ -109,4 +125,4 @@ async function closeBrowser(browser) {
   }
 }
 
-module.exports = { spotifyLogin, closeBrowser };
+export { spotifyLogin, closeBrowser };

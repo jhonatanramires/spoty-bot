@@ -1,17 +1,9 @@
-const { spotifyLogin, closeBrowser } = require('./login.js'); 
+import { spotifyLogin, closeBrowser } from './login.js'; 
+import { removeMember } from './removeMember.js';
+import { checkMembers } from './checkMembers.js';
 
-const { removeMember } = require('./remove.js')
-
-const { checkMembers } = require('./check.js')
-
-exports.printMsg = function() {
+export function printMsg() {
   console.log("This is a message from the demo package");
 }
 
-exports.spotifyLogin = spotifyLogin
-
-exports.closeBrowser = closeBrowser
-
-exports.removeMember = removeMember
-
-exports.checkMembers = checkMembers
+export { spotifyLogin, closeBrowser, removeMember, checkMembers };
